@@ -21,15 +21,15 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 pip install -r requirements.txt
 ```
 
-You need Python 3.11 or newer. Check with `python --version`.
+You need Python 3.11 or newer. Check with `python --version`. Memory 5 adds two packages: `langgraph-checkpoint-postgres` and `psycopg`.
 
-## 3. Add your key, your two Redis URLs and the Memory 4 settings
+## 3. Add your key, your two Redis URLs and your Postgres URL
 
 ```powershell
 copy .env.example .env              # macOS/Linux: cp .env.example .env
 ```
 
-Open `.env` and set the values. You can copy the first four values from your Memory 3 `.env`. `CHECKPOINT_REDIS_URL` is your Redis Cloud database. The last four lines are new in Memory 4.
+Open `.env` and set the values. You can copy the first eight values from your Memory 4 `.env`. The last three lines are new in Memory 5. `DATABASE_URL` is your Postgres database: in a free Neon project, click **Connect** and copy the connection string (it ends with `?sslmode=require`).
 
 ```
 OPENROUTER_API_KEY=your-key
@@ -41,6 +41,10 @@ MEMORY_STRATEGY=summary
 MAX_CONTEXT_TOKENS=1500
 SUMMARY_AFTER=12
 KEEP_LAST=6
+
+DATABASE_URL=postgresql://<user>:<password>@<host>/<database>?sslmode=require
+CHECKPOINT_BACKEND=redis
+MEMORY_LIMIT=20
 ```
 
 ## 4. Check the setup
@@ -48,43 +52,72 @@ KEEP_LAST=6
 ```powershell
 python check_setup.py
 python -m memory3.check_redis
+python -m memory5.check_postgres
 ```
 
-`check_setup.py` shows three OK lines and a fourth, `Checkpointer: RedisSaver`. `check_redis` shows ping, version 8.x, JSON OK and Search OK.
+`check_setup.py` shows three OK lines and a fourth, `Checkpointer: RedisSaver`. After the topic 2 push, the fourth line checks Postgres instead. `check_redis` shows ping, version 8.x, JSON OK and Search OK. `check_postgres` shows the Postgres version and the tables that exist so far: `(none yet)` on a new database.
 
-## 5. Memory 4 commands, in the order of the build guide
+## 5. Memory 5 commands, in the order of the build guide
 
-Set `MEMORY_STRATEGY` in `.env` before each run, as the build guide does. Run `git pull` after each topic first.
+Run `git pull` after each topic first.
 
-Topic 1, with `MEMORY_STRATEGY=none`:
+Topic 1, Postgres next to Redis:
 
 ```powershell
-python -m memory4.measure none
+python -m memory5.check_postgres
 ```
 
-Topic 2, with `MEMORY_STRATEGY=trim`:
+Topic 2, the pool in `db.py`:
 
 ```powershell
-python -m memory4.measure none trim
+python -m assistant.db
 ```
 
-Topic 4 (optional check that the graph still answers):
+It prints the Postgres version, the product count and one product. The products table is created by `memory5.seed` in topic 3, so on a new database run this again after `seed`.
+
+Topic 3, the store:
+
+```powershell
+python -m memory5.seed
+python -m memory5.check_postgres
+python -m assistant.store
+python -m assistant.memories
+```
+
+`seed` creates the tables, loads the 12 products and creates the store's table. It is safe to run again.
+
+Topic 4, writing and reading memories:
 
 ```powershell
 python -m assistant.graph
 ```
 
-Topic 5, with `MEMORY_STRATEGY=summary` (all three strategies, about 80 model calls):
+Then start the app (steps 6 and 7) and sign in as `asha@example.com`. Send "My son Aarav is 5 and wears 5-6Y. Keep each item under 1,500.", open a **new chat**, send "Show me sweaters for Aarav.", and run:
 
 ```powershell
-python -m memory4.measure
+python -m memory5.show_memories user_42
 ```
 
-Then start the app (steps 6 and 7), chat for more than 8 turns, copy the thread ID from the **Inside memory** panel, and run:
+Topic 5, rules that keep memory safe: in the same chat send "I also need a jacket for my niece. She is 3-4Y." and then "Sorry, Aarav is 6-7Y now.", and run `show_memories` again. Aarav has one row with 6-7Y, and there is no row for the niece.
+
+Topic 6, the catalogue and orders:
 
 ```powershell
-python -m memory4.show_summary <thread_id>
+python -m assistant.tools
+psql "<your DATABASE_URL>" -f memory5/explore.sql
 ```
+
+No `psql`? Paste the queries from `memory5/explore.sql` into the Neon SQL Editor.
+
+Topic 7, checkpoints in Postgres: set `CHECKPOINT_BACKEND=postgres` in `.env`, restart both copies, send one message in a new chat, and run:
+
+```powershell
+python -m memory5.check_postgres
+```
+
+Four `checkpoint` tables are new. Set `CHECKPOINT_BACKEND=redis` again afterwards and restart the copies.
+
+Stretch: `python -m memory5.background_memories <thread_id> user_42` writes memories after a chat, not during it.
 
 ## 6. Start two copies of the app
 
@@ -123,6 +156,14 @@ python surge.py 10
 ## Look inside Redis
 
 On Upstash, open your database and then the Data Browser to see `hopscotch:cart:user_42`, `hopscotch:user:user_42:threads` and `hopscotch:token:...`. The conversation is in Redis Cloud: open the database in Redis Insight to see keys such as `checkpoint:thread_1a2b3c4d:__empty__:...` and `checkpoint_latest:thread_1a2b3c4d:__empty__`.
+
+## Look inside Postgres
+
+In the Neon console, open your project: **Tables** shows `products`, `orders`, `order_items` and `store`, and the **SQL Editor** runs any query from `memory5/explore.sql`. For example, the sizes saved for Asha's children:
+
+```sql
+SELECT key AS child, value ->> 'size' AS size FROM store WHERE prefix = 'user_42.children';
+```
 
 ## Every new terminal
 

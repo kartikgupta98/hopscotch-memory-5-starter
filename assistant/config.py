@@ -1,9 +1,10 @@
 """Shared configuration for every running copy of the assistant.
 
 This module loads the environment from ``.env``, creates the language model and
-the single Redis connection pool, and defines the expiry times and the
-checkpointer settings. Every other module imports these objects from here, so each copy of the
-app opens exactly one Redis pool and one model client when it starts.
+the single Redis connection pool, and defines the expiry times, the
+checkpointer settings and (Memory 5) the Postgres URL. Every other module imports these
+objects from here, so each copy of the app opens exactly one Redis pool, one
+Postgres pool (``db.py``) and one model client when it starts.
 """
 
 import os
@@ -61,7 +62,7 @@ CART_TTL_SECONDS = 7 * 24 * 60 * 60  # A cart nobody touches for 7 days is delet
 # The Redis 8 database for checkpoints (Redis Cloud free plan). Upstash cannot
 # be used here: the checkpointer needs RedisJSON and RediSearch.
 CHECKPOINT_REDIS_URL = os.getenv("CHECKPOINT_REDIS_URL")
-if not CHECKPOINT_REDIS_URL:
+if not CHECKPOINT_REDIS_URL and os.getenv("CHECKPOINT_BACKEND", "redis").strip().lower() == "redis":
     raise SystemExit("CHECKPOINT_REDIS_URL is missing: add your Redis Cloud URL to .env (see MEMORY3.md).")
 
 # How long an idle thread is kept, in MINUTES (the checkpointer's unit).
@@ -87,3 +88,24 @@ MAX_CONTEXT_TOKENS = int(os.getenv("MAX_CONTEXT_TOKENS", "1500"))
 # After summarising, about KEEP_LAST of the newest messages stay word for word.
 SUMMARY_AFTER = int(os.getenv("SUMMARY_AFTER", "12"))
 KEEP_LAST = int(os.getenv("KEEP_LAST", "6"))
+
+
+# ---------------------------------------------------------------------------
+# Postgres (Memory 5)
+# ---------------------------------------------------------------------------
+# The durable database: the catalogue, orders and long-term memory (the store).
+# Redis stays the fast layer for recent chats; Postgres keeps what must last.
+# Local:  postgresql://postgres:<password>@localhost:5432/hopscotch
+# Neon:   postgresql://<user>:<password>@<host>.neon.tech/neondb?sslmode=require
+DATABASE_URL = os.getenv("DATABASE_URL")
+if not DATABASE_URL:
+    raise SystemExit("DATABASE_URL is missing: add your Postgres URL to .env (see MEMORY5.md).")
+
+# Where checkpoints are saved: redis (Memory 3, the default) or postgres (PostgresSaver).
+# Only checkpointer.py reads this. The rest of the app does not change.
+CHECKPOINT_BACKEND = os.getenv("CHECKPOINT_BACKEND", "redis").strip().lower()
+if CHECKPOINT_BACKEND not in ("redis", "postgres"):
+    raise SystemExit("CHECKPOINT_BACKEND must be redis or postgres.")
+
+# How many long-term memories the agent reads into each prompt, at most.
+MEMORY_LIMIT = int(os.getenv("MEMORY_LIMIT", "20"))
