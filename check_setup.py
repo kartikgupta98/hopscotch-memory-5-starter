@@ -1,7 +1,7 @@
 """Setup check. Run this first: python check_setup.py
 
 It checks the four things the session needs, in order: the Python packages,
-the Redis connection (Upstash), the language model and the checkpointer. It stops at the first failure
+the Redis connection, the language model and (Memory 5) Postgres. It stops at the first failure
 with a hint about what to fix.
 """
 
@@ -24,14 +24,14 @@ try:
 except Exception as e:
     raise SystemExit(f"3. Model: FAILED ({type(e).__name__}). Check OPENROUTER_API_KEY in .env.")
 
-# Checkpointer (Memory 3): creating it connects to Redis Cloud and builds its indexes.
+# Postgres (Memory 5): one query proves the URL, the password and the network all work.
 try:
-    from assistant.checkpointer import make_checkpointer
+    from assistant.db import pool
 
-    print("4. Checkpointer:", type(make_checkpointer()).__name__)
-except SystemExit:
-    raise
+    with pool.connection() as conn:
+        version = conn.execute("SHOW server_version").fetchone()["server_version"]
+    print("4. Postgres:", version)
 except Exception as e:
-    raise SystemExit(f"4. Checkpointer: FAILED ({type(e).__name__}: {e}). Run python -m memory3.check_redis for details.")
+    raise SystemExit(f"4. Postgres: FAILED ({type(e).__name__}). Run python -m memory5.check_postgres for details.")
 
 print("\nAll set.")
